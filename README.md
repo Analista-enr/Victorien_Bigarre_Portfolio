@@ -30,7 +30,8 @@ This portfolio includes projects I developed throughout my academic journey. Eac
 - **PROJECT 2: Train Reassignment at Marseille St-Charles Station**
   Managing arrivals at transport hubs is a daily challenge. As one of France’s busiest train stations, **Marseille St-Charles** must quickly reassign trains to compensate for delays or early arrivals without altering previously announced schedules. Given the large number of trains and the size of the hub, this combinatorial problem requires finding a **feasible solution in under 3 minutes** with minimal overlap. Based on **real SNCF data and constraints**, this project includes a **comparison with Hexaly’s solver**, which serves as a benchmark.
 
-
+- **PROJECT 3: Molecular toxicity prediction**
+  Assessing the toxicity of a newly discovered molecule is essential but experimentally costly, which makes computational prediction from molecular structure a major research direction. To explore it, I studied Reimer et al. and set out to match their baseline. I benchmarked a range of models — SVM with Tanimoto kernel and LightGBM on fingerprints, then GAT and GraphSAGE on the molecular graph — and reached the paper's best published performance (AUC = 0.80 with scaffold split). The repo includes the different models and a notebook to compare their behaviour.
 ---
 
 ### **💡 Technical Skills**
