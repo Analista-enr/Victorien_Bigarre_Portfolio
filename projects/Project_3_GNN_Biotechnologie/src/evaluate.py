@@ -1,18 +1,25 @@
-"""Evaluation des modeles entraines par models.py (AUC ROC masquee par tache).
+"""Evaluation des modeles entraines (AUC ROC masquee par tache).
 
-Entree : une liste de Run (voir models.py). Un Run doit exposer :
+Entree : une liste de Run (voir train.py). Un Run doit exposer :
     run.seed, run.split (nom du split), run.val, run.test (indices),
     run.model.name, run.model.params, run.model.predict(data, idx) -> (len(idx), 12)
 evaluate.py ne connait donc RIEN des masques NaN du train ni de la Gram : il ne depend
-que de predict(). Tout modele qui respecte cette interface (SVM, LGBM, plus tard le GAT)
-est evalue de la meme facon.
+que de predict(). Tout modele qui respecte cette interface (SVM, LGBM, GAT) est evalue
+de la meme facon.
 
-Sortie : un tableau LONG (un DataFrame), une ligne par (modele, split, seed, subset, tache) :
-    model, split, seed, subset ('val' | 'test'), task, auc
-Tout le reste (moyennes, ecarts-types, comparaison, figures) s'en deduit.
+Sortie : un tableau LONG (un DataFrame), une ligne par
+(modele, variante, split, seed, subset, tache) :
+    model, variant, split, seed, subset ('val' | 'test'), task, auc
+`variant` distingue les hyperparametres : 'default' (valeurs par defaut du modele) ou
+'tuned' (meilleurs parametres de l'optimisation). Les deux coexistent ainsi dans les
+resultats au lieu de s'ecraser. Tout le reste (moyennes, ecarts-types, comparaison,
+figures) s'en deduit.
 
 Protocole : par defaut on n'evalue QUE la validation. Le test se demande explicitement
 (subsets=("val", "test")) : l'optimisation d'hyperparametres ne doit jamais le toucher.
+
+Regle d'architecture : ce fichier n'importe JAMAIS models/ ni train.py (les modeles
+importent masked_auc d'ici ; l'inverse creerait un cycle).
 
 Usage typique :
     runs = Gaia(data).train("LGBM", seed_list=range(10))
@@ -32,11 +39,11 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score
 
+from config import FIG_DIR, RESULTS_DIR
 from dataset import TASK_NAMES
 
-RESULTS_DIR = Path("results")
-FIG_DIR = RESULTS_DIR / "figures"
 SUBSETS = ("val", "test")
+KEYS = ["model", "variant", "split"]  # identifie une configuration evaluee
 
 
 # ================================================================== metrique
@@ -56,9 +63,10 @@ def masked_auc(Y, scores) -> np.ndarray:
 
 
 # ================================================================ evaluation
-def evaluate_runs(data, runs, subsets=("val",)) -> pd.DataFrame:
+def evaluate_runs(data, runs, subsets=("val",), variant="default") -> pd.DataFrame:
     """Evalue chaque Run sur les subsets demandes. Peut melanger plusieurs modeles :
-    evaluate_runs(data, runs_lgbm + runs_svm). Retourne le tableau long."""
+    evaluate_runs(data, runs_lgbm + runs_svm). `variant` etiquette les resultats
+    ('default' ou 'tuned') : un appel = une variante. Retourne le tableau long."""
     for s in subsets:
         if s not in SUBSETS:
             raise ValueError(f"subset inconnu : {s!r} (choix : {SUBSETS})")
@@ -72,6 +80,7 @@ def evaluate_runs(data, runs, subsets=("val",)) -> pd.DataFrame:
             rows.extend(
                 {
                     "model": run.model.name,
+                    "variant": variant,
                     "split": run.split,
                     "seed": run.seed,
                     "subset": subset,
@@ -91,21 +100,21 @@ def evaluate_runs(data, runs, subsets=("val",)) -> pd.DataFrame:
 
 # ================================================================ agregation
 def summarize(df: pd.DataFrame) -> pd.DataFrame:
-    """Une ligne par (model, split, subset) :
+    """Une ligne par (model, variant, split, subset) :
     auc_mean = moyenne sur les seeds de l'AUC moyenne sur les taches,
-    auc_std  = ecart-type entre seeds (ddof=1 ; NaN s'il n'y a qu'une seed),
+    auc_std  = ecart-type entre seeds (ddof=1 ; NaN s'il n'y a qu'une seule seed),
     n_seeds  = nombre de seeds.
     Les AUC indefinies (NaN) sont ignorees dans la moyenne sur les taches."""
-    per_seed = df.groupby(["model", "split", "subset", "seed"])["auc"].mean().rename("auc_seed")
-    out = per_seed.reset_index().groupby(["model", "split", "subset"])["auc_seed"]
+    per_seed = df.groupby(KEYS + ["subset", "seed"])["auc"].mean().rename("auc_seed")
+    out = per_seed.reset_index().groupby(KEYS + ["subset"])["auc_seed"]
     return out.agg(auc_mean="mean", auc_std="std", n_seeds="count").reset_index()
 
 
 def per_task_table(df: pd.DataFrame, subset: str = "test") -> pd.DataFrame:
     """AUC moyenne (sur les seeds) par tache : lignes = taches (ordre TASK_NAMES),
-    colonnes = (model, split). C'est le tableau de comparaison des modeles."""
+    colonnes = (model, variant, split). C'est le tableau de comparaison des modeles."""
     d = df[df["subset"] == subset]
-    table = d.groupby(["task", "model", "split"])["auc"].mean().unstack(["model", "split"])
+    table = d.groupby(["task"] + KEYS)["auc"].mean().unstack(KEYS)
     return table.reindex(TASK_NAMES)
 
 
@@ -116,19 +125,21 @@ def _json_default(o):
 
 
 def save_results(df: pd.DataFrame, runs, out_dir=RESULTS_DIR) -> None:
-    """Un couple de fichiers par (modele, split), nommes sans horodatage (un nouveau run
-    ECRASE le precedent : un seul resultat de reference par modele et par split) :
-      {model}_{split}_auc.csv      tableau long complet (relu par load_results)
-      {model}_{split}_summary.json params + resume (moyenne +/- std sur les seeds)"""
+    """Un couple de fichiers par (modele, variante, split), nommes sans horodatage (un
+    nouveau run de MEME configuration ECRASE le precedent) :
+      {model}_{variant}_{split}_auc.csv      tableau long complet (relu par load_results)
+      {model}_{variant}_{split}_summary.json params + resume (moyenne +/- std sur les seeds)
+    `runs` doit etre la liste des Run qui ont produit `df` (pour relire les params)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    for (model, split), d in df.groupby(["model", "split"]):
-        tag = f"{model}_{split}"
+    for (model, variant, split), d in df.groupby(KEYS):
+        tag = f"{model}_{variant}_{split}"
         d.to_csv(out_dir / f"{tag}_auc.csv", index=False)
 
         run0 = next(r for r in runs if r.model.name == model and r.split == split)
         summary = {
             "model_name": model,
+            "variant": variant,
             "split": split,
             "seeds": sorted(d["seed"].unique().tolist()),
             "params": run0.model.params,
@@ -150,11 +161,12 @@ def load_results(out_dir=RESULTS_DIR) -> pd.DataFrame:
 
 
 # ===================================================================== figure
-def plot_auc_per_task(df, model, split, subset="test", out=None) -> Path:
+def plot_auc_per_task(df, model, split, subset="test", variant="default", out=None) -> Path:
     """Barres horizontales : AUC par tache (moyenne +/- std sur les seeds)."""
-    d = df[(df["model"] == model) & (df["split"] == split) & (df["subset"] == subset)]
+    d = df[(df["model"] == model) & (df["split"] == split) & (df["subset"] == subset)
+           & (df["variant"] == variant)]
     if d.empty:
-        raise ValueError(f"Aucun resultat pour {model}/{split}/{subset}")
+        raise ValueError(f"Aucun resultat pour {model}/{variant}/{split}/{subset}")
     stats = d.groupby("task")["auc"].agg(["mean", "std"]).reindex(TASK_NAMES)
     stats = stats.dropna(subset=["mean"]).sort_values("mean")
     overall = stats["mean"].mean()
@@ -166,11 +178,12 @@ def plot_auc_per_task(df, model, split, subset="test", out=None) -> Path:
                label=f"Moyenne ({overall:.3f})")
     ax.set_xlim(0.4, 1)
     ax.set_xlabel(f"AUC ROC ({subset}, split {split})")
-    ax.set_title(f"{model} - AUC par tache ({d['seed'].nunique()} seeds)")
+    ax.set_title(f"{model} ({variant}) - AUC par tache ({d['seed'].nunique()} seeds)")
     ax.legend()
     fig.tight_layout()
 
-    out = Path(out) if out is not None else FIG_DIR / f"{model}_{split}_{subset}_auc_per_task.png"
+    out = Path(out) if out is not None else (
+        FIG_DIR / f"{model}_{variant}_{split}_{subset}_auc_per_task.png")
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=150)
     plt.close(fig)

@@ -22,6 +22,7 @@ Methodes publiques de split :
     get_split(seed, split)              choisit l'un ou l'autre par son nom
 """
 
+import copy
 from functools import cached_property
 
 import numpy as np
@@ -30,6 +31,8 @@ from rdkit import Chem
 from rdkit.Chem import rdFingerprintGenerator
 from rdkit.Chem.Scaffolds import MurckoScaffold
 from torch_geometric.datasets import MoleculeNet
+
+from config import DATA_DIR
 
 TASK_NAMES = [
     "NR-AR",
@@ -51,7 +54,7 @@ MORGAN_GEN = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
 
 
 class Data:
-    def __init__(self, root: str = "data/"):
+    def __init__(self, root=DATA_DIR):
         # Seuls calculs "eager" : chargement + nettoyage (un seul parsing des SMILES).
         self.df, self.mols, self.df_report = self.clean_dataset(self.load_tox21(root))
         self.labels = self.stack_labels(self.df)
@@ -60,11 +63,11 @@ class Data:
         )
 
     # ------------------------------------------------------------- chargement dataset
-    def load_tox21(self, root: str = "data/") -> MoleculeNet:
-        """Tox21 via PyG : telecharge + cache au premier appel (dossier data/, ignore par git).
+    def load_tox21(self, root=DATA_DIR) -> MoleculeNet:
+        """Tox21 via PyG : telecharge + cache au premier appel (config.DATA_DIR, ignore par git).
         Chaque molecule : x (atomes), edge_index (liaisons), y (1, 12) avec NaN = non teste,
         smiles."""
-        dataset = MoleculeNet(root=root, name="Tox21")
+        dataset = MoleculeNet(root=str(root), name="Tox21")
         print(f"Tox21 : {len(dataset)} molecules")
         return dataset
 
@@ -78,7 +81,7 @@ class Data:
            - conflit 0/1 sur une tache    -> la molecule est supprimee (toutes ses copies)
 
         Les labels sont lus dans d.y, de forme (1, 12). Les graphes du dataset PyG ne
-        sont JAMAIS modifies en place : une fusion remplace first.y par un nouveau tenseur.
+        sont JAMAIS modifies : une fusion cree une copie du graphe avec un nouveau y.
 
         Retourne (graphes_propres, molecules_rdkit, rapport). Les deux listes sont alignees.
         """
@@ -112,10 +115,10 @@ class Data:
                 continue
 
             merged = np.where(np.isnan(y_old), y_new, y_old)  # le non-NaN gagne
-            if (
-                np.isnan(merged).sum() < np.isnan(y_old).sum()
-            ):  # la copie apporte du nouveau
-                first.y = torch.from_numpy(merged).view(1, -1)
+            if np.isnan(merged).sum() < np.isnan(y_old).sum():  # la copie apporte du nouveau
+                fused = copy.copy(first)  # copie : l'objet d'origine n'est jamais modifie
+                fused.y = torch.from_numpy(merged).view(1, -1)
+                kept[seen[canon]] = fused
                 n_merged += 1
             else:
                 n_identical += 1
@@ -228,9 +231,7 @@ class Data:
         pour que les anciens appels scaffold_split(DATA.df, seed=...) fonctionnent."""
         assert abs(frac_train + frac_val + frac_test - 1.0) < 1e-6
         if dataset is not None and len(dataset) != len(self.df):
-            raise ValueError(
-                "scaffold_split travaille sur self.df entier (dataset ignore)"
-            )
+            raise ValueError("scaffold_split travaille sur self.df entier (dataset ignore)")
         rng = np.random.default_rng(seed)
         groups = self.scaffold_groups
 
@@ -256,9 +257,7 @@ class Data:
         )
         return self._check_split(train, val, test)
 
-    def balanced_scaffold_split(
-        self, seed, frac_train=0.8, frac_val=0.1, frac_test=0.1
-    ):
+    def balanced_scaffold_split(self, seed, frac_train=0.8, frac_val=0.1, frac_test=0.1):
         """Scaffold split randomise (facon Chemprop) : les gros scaffolds (> moitie
         d'un jeu val/test) vont d'abord en train, le reste est melange par le seed.
         Contrairement a scaffold_split, val/test contiennent aussi des familles de
