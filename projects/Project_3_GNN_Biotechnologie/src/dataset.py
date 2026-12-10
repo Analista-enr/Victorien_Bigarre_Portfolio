@@ -284,7 +284,7 @@ class Data:
                 test.extend(g)
         return self._check_split(train, val, test)
 
-    def get_split(self, seed, split="deterministic"):
+    def get_split(self, seed, split="balanced_random"):
         """Point d'entree unique pour tous les modeles : meme nom => meme split."""
         if split == "deterministic":
             return self.scaffold_split(seed=seed)

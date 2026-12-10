@@ -7,9 +7,14 @@ from .lgbm import LGBMOptimizer
 from .svm_linear import SVMLinearOptimizer
 from .svm_tanimoto import SVMTanimotoOptimizer
 
+
+from .gat_smiles import GATSmilesOptimizer
+
+
+
 OPTIMIZERS = {
     cls.model_name: cls
-    for cls in (SVMLinearOptimizer, SVMTanimotoOptimizer, LGBMOptimizer, GATOptimizer)
+    for cls in (SVMLinearOptimizer, SVMTanimotoOptimizer, LGBMOptimizer, GATOptimizer,GATSmilesOptimizer)
 }
 
 

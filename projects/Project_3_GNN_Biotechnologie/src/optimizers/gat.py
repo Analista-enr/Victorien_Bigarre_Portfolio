@@ -8,11 +8,12 @@ from .base import Apollon
 class GATOptimizer(Apollon):
     model_name = "GAT"
     search_space = {
-        "lr": ("float", 1e-4, 1e-2, True),
-        "weight_decay": ("float", 1e-6, 1e-2, True),
+        "hidden": ("int", 32, 256, True),
+        "lr": ("float", 1e-4, 1e-1, True),
+        "weight_decay": ("float", 1e-6, 0.1, True),
         "dropout": ("float", 0.0, 0.5, False),
         "n_layers": ("int", 2, 4, False),
     }
     fixed_params = {"verbose": False}
-    n_trials = 15
-    n_seeds = 1
+    n_trials = 50
+    n_seeds = 3
