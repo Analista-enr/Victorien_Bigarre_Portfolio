@@ -45,7 +45,7 @@ class Apollon:
         search_space  {param: (type, min, max, echelle_log)}, type = "int" | "float"
         fixed_params  parametres constants pendant la recherche (ex. {"verbose": False})
         n_trials, n_seeds   budget par defaut (surchargeable a la construction)
-    `data` est le Data deja construit : il est reutilise par tous les essais."""
+    `data` est le Data deja construit : il est réutilisé par tous les essais."""
 
     model_name = None
     search_space = {}

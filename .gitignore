@@ -34,16 +34,17 @@ htmlcov/
 *.swp
 
 # === Données & modèles (à adapter selon ton projet) ===
-data/
+
 *.csv
 *.png
 *.json
 *.parquet
-models/
+*.md
+
 *.pt
 *.pth
 *.ckpt
-checkpoints/
+
 
 # === Divers ===
 *.log
